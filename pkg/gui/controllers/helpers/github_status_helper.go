@@ -8,13 +8,13 @@ import (
 	"github.com/jesseduffield/lazygit/pkg/gui/types"
 )
 
-// DeploymentsHelper owns the GitHub environment deployment statuses shown in the
+// GithubStatusHelper owns the GitHub environment deployment statuses shown in the
 // status panel's main view. They're fetched lazily the first time the panel
 // shows them for a repo and then cached for the session, so that the per-render
 // path stays cheap; a background routine refreshes the cache periodically while
 // the panel is visible. All of the cache fields are only ever touched on the UI
 // thread, so they need no lock.
-type DeploymentsHelper struct {
+type GithubStatusHelper struct {
 	c    *HelperCommon
 	host *HostHelper
 
@@ -24,13 +24,13 @@ type DeploymentsHelper struct {
 	fetching bool   // a fetch is currently in flight
 }
 
-func NewDeploymentsHelper(c *HelperCommon, host *HostHelper) *DeploymentsHelper {
-	return &DeploymentsHelper{c: c, host: host}
+func NewGithubStatusHelper(c *HelperCommon, host *HostHelper) *GithubStatusHelper {
+	return &GithubStatusHelper{c: c, host: host}
 }
 
 // Show renders the cached deployments into the status main view, kicking off a
 // fetch (behind a "fetching" placeholder) the first time it's called for a repo.
-func (self *DeploymentsHelper) Show() {
+func (self *GithubStatusHelper) Show() {
 	self.InvalidateIfRepoChanged()
 
 	if self.fetched {
@@ -47,7 +47,7 @@ func (self *DeploymentsHelper) Show() {
 // no-op unless the status panel is currently showing deployments, so the
 // background routine that calls it never hits GitHub while the panel isn't
 // visible.
-func (self *DeploymentsHelper) Refresh() {
+func (self *GithubStatusHelper) Refresh() {
 	self.InvalidateIfRepoChanged()
 
 	if !self.statusMainShowsDeployments() {
@@ -62,7 +62,7 @@ func (self *DeploymentsHelper) Refresh() {
 // matches the one the cache was populated for. It's exposed so the status
 // controller can keep the cache keyed to the current repo even on the path where
 // it shows the dashboard instead of deployments (non-GitHub repos).
-func (self *DeploymentsHelper) InvalidateIfRepoChanged() {
+func (self *GithubStatusHelper) InvalidateIfRepoChanged() {
 	repoPath := self.c.Git().RepoPaths.RepoPath()
 	if repoPath != self.repoPath {
 		self.repoPath = repoPath
@@ -72,7 +72,7 @@ func (self *DeploymentsHelper) InvalidateIfRepoChanged() {
 	}
 }
 
-func (self *DeploymentsHelper) fetch() {
+func (self *GithubStatusHelper) fetch() {
 	if self.fetching {
 		return
 	}
@@ -106,7 +106,7 @@ func (self *DeploymentsHelper) fetch() {
 // fetchContent runs on a worker. It resolves the GitHub base remote and auth
 // token (which shells out to git and reads gh's config) and performs the network
 // request, then turns the outcome into a renderable string.
-func (self *DeploymentsHelper) fetchContent() string {
+func (self *GithubStatusHelper) fetchContent() string {
 	serviceInfo, token, ok := self.host.GithubBaseRemote()
 	if !ok {
 		return self.c.Tr.DeploymentsNotAuthenticated
@@ -128,12 +128,12 @@ func (self *DeploymentsHelper) fetchContent() string {
 // main view is currently showing the deployments/status content (as opposed to
 // the all-branches log, which the user can switch to with a keybinding and which
 // renders into the same main view with a different title).
-func (self *DeploymentsHelper) statusMainShowsDeployments() bool {
+func (self *GithubStatusHelper) statusMainShowsDeployments() bool {
 	return self.c.Context().IsCurrent(self.c.Contexts().Status) &&
 		self.c.Views().Main.Title == self.c.Tr.StatusTitle
 }
 
-func (self *DeploymentsHelper) render(str string) {
+func (self *GithubStatusHelper) render(str string) {
 	self.c.RenderToMainViews(types.RefreshMainOpts{
 		Pair: self.c.MainViewPairs().Normal,
 		Main: &types.ViewUpdateOpts{

@@ -91,9 +91,9 @@ func (self *StatusController) GetOnRenderToMain() func() {
 		case "allBranchesLog":
 			self.showAllBranchLogs()
 		case "deployments":
-			self.showDeployments()
+			self.showGithubStatus()
 		default:
-			self.showDeployments()
+			self.showGithubStatus()
 		}
 	}
 }
@@ -257,20 +257,20 @@ func (self *StatusController) showDashboard() {
 	})
 }
 
-// showDeployments shows the GitHub environment deployment statuses for the repo,
+// showGithubStatus shows the GitHub environment deployment statuses for the repo,
 // falling back to the dashboard for non-GitHub repos. The fetching and caching
-// live in DeploymentsHelper, which the background refresh routine also drives.
-func (self *StatusController) showDeployments() {
+// live in GithubStatusHelper, which the background refresh routine also drives.
+func (self *StatusController) showGithubStatus() {
 	if !self.c.Helpers().Host.HasGithubRemote() {
 		// Keep the deployments cache keyed to the current repo even while we show
 		// the dashboard, so returning to a GitHub repo refetches rather than
 		// rendering another repo's stale deployments.
-		self.c.Helpers().Deployments.InvalidateIfRepoChanged()
+		self.c.Helpers().GithubStatus.InvalidateIfRepoChanged()
 		self.showDashboard()
 		return
 	}
 
-	self.c.Helpers().Deployments.Show()
+	self.c.Helpers().GithubStatus.Show()
 }
 
 func (self *StatusController) handleCheckForUpdate() error {
