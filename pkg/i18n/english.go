@@ -1768,7 +1768,7 @@ func EnglishTranslationSet() *TranslationSet {
 		FetchingDeploymentsError:         "Failed to fetch deployments: %s",
 		NoDeploymentsFound:               "No deployments found for this repository",
 		GithubNotAuthenticated:           "Not authenticated with GitHub. Run 'gh auth login' to view deployments and pull requests.",
-		OpenPullRequestsTitle:            "Open pull requests",
+		OpenPullRequestsTitle:            "PRs",
 		FetchingOpenPullRequestsError:    "Failed to fetch pull requests: %s",
 		NoOpenPullRequestsFound:          "No open pull requests",
 		PullRequestOpen:                  "open",
