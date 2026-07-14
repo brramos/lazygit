@@ -400,6 +400,94 @@ func latestDeploymentPerEnvironment(nodes []deploymentNode) []*models.GithubDepl
 	return deployments
 }
 
+type openPullRequestsResponse struct {
+	graphQLErrors
+	Data struct {
+		Repository struct {
+			PullRequests struct {
+				Nodes []openPullRequestNode `json:"nodes"`
+			} `json:"pullRequests"`
+		} `json:"repository"`
+	} `json:"data"`
+}
+
+type openPullRequestNode struct {
+	Number      int    `json:"number"`
+	Title       string `json:"title"`
+	Url         string `json:"url"`
+	HeadRefName string `json:"headRefName"`
+	IsDraft     bool   `json:"isDraft"`
+	UpdatedAt   string `json:"updatedAt"`
+	Author      *struct {
+		Login string `json:"login"`
+	} `json:"author"`
+}
+
+// openPullRequestsLimit caps how many open pull requests we ask for. They're
+// ordered by most recently updated, so any that fall outside the window are the
+// ones least likely to be worth showing.
+const openPullRequestsLimit = 20
+
+var openPullRequestsQuery = fmt.Sprintf(`query($owner: String!, $repo: String!) {
+  repository(owner: $owner, name: $repo) {
+    pullRequests(first: %d, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      nodes {
+        number
+        title
+        url
+        headRefName
+        isDraft
+        updatedAt
+        author { login }
+      }
+    }
+  }
+}`, openPullRequestsLimit)
+
+// FetchOpenPullRequests fetches the repository's open pull requests, most
+// recently updated first, using GitHub's GraphQL API. serviceInfo identifies the
+// GitHub instance (github.com or a GitHub Enterprise Server) and the owner/repo
+// to query against.
+func (self *GitHubCommands) FetchOpenPullRequests(serviceInfo *hosting_service.ServiceInfo, token string) ([]*models.GithubOpenPullRequest, error) {
+	variables := map[string]string{"owner": serviceInfo.Owner, "repo": serviceInfo.Repository}
+
+	var result openPullRequestsResponse
+	if err := runGraphQLQuery(graphQLEndpoint(serviceInfo.WebDomain), token, openPullRequestsQuery, variables, &result); err != nil {
+		return nil, err
+	}
+
+	if err := result.Err(); err != nil {
+		return nil, err
+	}
+
+	return openPullRequestsFromNodes(result.Data.Repository.PullRequests.Nodes), nil
+}
+
+// openPullRequestsFromNodes converts the GraphQL nodes into models, preserving
+// the order GitHub returned them in.
+func openPullRequestsFromNodes(nodes []openPullRequestNode) []*models.GithubOpenPullRequest {
+	return lo.Map(nodes, func(node openPullRequestNode, _ int) *models.GithubOpenPullRequest {
+		// The author is null for a pull request whose account has since been
+		// deleted; GitHub itself attributes those to a "ghost" user.
+		author := ""
+		if node.Author != nil {
+			author = node.Author.Login
+		}
+
+		updatedAt, _ := time.Parse(time.RFC3339, node.UpdatedAt)
+
+		return &models.GithubOpenPullRequest{
+			Number:      node.Number,
+			Title:       node.Title,
+			Url:         node.Url,
+			Author:      author,
+			HeadRefName: node.HeadRefName,
+			IsDraft:     node.IsDraft,
+			UpdatedAt:   updatedAt,
+		}
+	})
+}
+
 // returns a map from branch name to pull request
 func GenerateGithubPullRequestMap(
 	prs []*models.GithubPullRequest,

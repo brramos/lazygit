@@ -448,3 +448,74 @@ func TestDeploymentsResponseSurfacesGraphQLErrors(t *testing.T) {
 	assert.Equal(t, "Could not resolve to a Repository with the name 'x/y'.", result.Errors[0].Message)
 	assert.Empty(t, latestDeploymentPerEnvironment(result.Data.Repository.Deployments.Nodes))
 }
+
+func TestOpenPullRequestsFromNodes(t *testing.T) {
+	// A realistic GraphQL payload, most-recently-updated first, including a draft
+	// and a pull request whose author account has been deleted (a null author).
+	jsonResponse := `{"data":{"repository":{"pullRequests":{"nodes":[
+		{"number":42,"title":"Add a thing","url":"https://github.com/o/r/pull/42","headRefName":"feature/thing","isDraft":false,"updatedAt":"2026-06-26T10:00:00Z","author":{"login":"brramos"}},
+		{"number":41,"title":"WIP: another thing","url":"https://github.com/o/r/pull/41","headRefName":"feature/other","isDraft":true,"updatedAt":"2026-06-26T09:00:00Z","author":{"login":"someone"}},
+		{"number":40,"title":"Orphaned","url":"https://github.com/o/r/pull/40","headRefName":"feature/orphan","isDraft":false,"updatedAt":"2026-06-25T08:00:00Z","author":null}
+	]}}}}`
+
+	var result openPullRequestsResponse
+	err := json.Unmarshal([]byte(jsonResponse), &result)
+	assert.NoError(t, err)
+	assert.Empty(t, result.Errors)
+
+	prs := openPullRequestsFromNodes(result.Data.Repository.PullRequests.Nodes)
+
+	expected := []*models.GithubOpenPullRequest{
+		{
+			Number:      42,
+			Title:       "Add a thing",
+			Url:         "https://github.com/o/r/pull/42",
+			Author:      "brramos",
+			HeadRefName: "feature/thing",
+			IsDraft:     false,
+			UpdatedAt:   time.Date(2026, 6, 26, 10, 0, 0, 0, time.UTC),
+		},
+		{
+			Number:      41,
+			Title:       "WIP: another thing",
+			Url:         "https://github.com/o/r/pull/41",
+			Author:      "someone",
+			HeadRefName: "feature/other",
+			IsDraft:     true,
+			UpdatedAt:   time.Date(2026, 6, 26, 9, 0, 0, 0, time.UTC),
+		},
+		{
+			Number:      40,
+			Title:       "Orphaned",
+			Url:         "https://github.com/o/r/pull/40",
+			Author:      "", // null author
+			HeadRefName: "feature/orphan",
+			IsDraft:     false,
+			UpdatedAt:   time.Date(2026, 6, 25, 8, 0, 0, 0, time.UTC),
+		},
+	}
+
+	assert.Len(t, prs, len(expected))
+	for i := range expected {
+		assert.Equal(t, expected[i].Number, prs[i].Number)
+		assert.Equal(t, expected[i].Title, prs[i].Title)
+		assert.Equal(t, expected[i].Url, prs[i].Url)
+		assert.Equal(t, expected[i].Author, prs[i].Author)
+		assert.Equal(t, expected[i].HeadRefName, prs[i].HeadRefName)
+		assert.Equal(t, expected[i].IsDraft, prs[i].IsDraft)
+		assert.True(t, prs[i].UpdatedAt.Equal(expected[i].UpdatedAt),
+			"pull request #%d: expected %s, got %s", expected[i].Number, expected[i].UpdatedAt, prs[i].UpdatedAt)
+	}
+}
+
+func TestOpenPullRequestsResponseSurfacesGraphQLErrors(t *testing.T) {
+	// GitHub returns query-level failures as HTTP 200 with a populated "errors"
+	// array; the response struct must expose them so the caller can detect this.
+	jsonResponse := `{"data":{"repository":null},"errors":[{"message":"Resource not accessible by integration"}]}`
+
+	var result openPullRequestsResponse
+	err := json.Unmarshal([]byte(jsonResponse), &result)
+	assert.NoError(t, err)
+	assert.ErrorContains(t, result.Err(), "Resource not accessible by integration")
+	assert.Empty(t, openPullRequestsFromNodes(result.Data.Repository.PullRequests.Nodes))
+}
