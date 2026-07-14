@@ -618,10 +618,15 @@ type TranslationSet struct {
 	SelectRemoteRepository                string
 	FetchingPullRequests                  string
 	DeploymentsTitle                      string
-	FetchingDeploymentsStatus             string
+	FetchingGithubStatus                  string
 	FetchingDeploymentsError              string
 	NoDeploymentsFound                    string
-	DeploymentsNotAuthenticated           string
+	GithubNotAuthenticated                string
+	OpenPullRequestsTitle                 string
+	FetchingOpenPullRequestsError         string
+	NoOpenPullRequestsFound               string
+	PullRequestOpen                       string
+	PullRequestDraft                      string
 	Keybindings                           string
 	KeybindingsMenuSectionLocal           string
 	KeybindingsMenuSectionGlobal          string
@@ -1759,10 +1764,15 @@ func EnglishTranslationSet() *TranslationSet {
 		SelectRemoteRepository:           "Select base repository for pull requests",
 		FetchingPullRequests:             "Fetching pull requests",
 		DeploymentsTitle:                 "Deployments",
-		FetchingDeploymentsStatus:        "Fetching deployments...",
+		FetchingGithubStatus:             "Fetching deployments and pull requests...",
 		FetchingDeploymentsError:         "Failed to fetch deployments: %s",
 		NoDeploymentsFound:               "No deployments found for this repository",
-		DeploymentsNotAuthenticated:      "Not authenticated with GitHub. Run 'gh auth login' to view deployment statuses.",
+		GithubNotAuthenticated:           "Not authenticated with GitHub. Run 'gh auth login' to view deployments and pull requests.",
+		OpenPullRequestsTitle:            "Open pull requests",
+		FetchingOpenPullRequestsError:    "Failed to fetch pull requests: %s",
+		NoOpenPullRequestsFound:          "No open pull requests",
+		PullRequestOpen:                  "open",
+		PullRequestDraft:                 "draft",
 		RenameBranch:                     "Rename branch",
 		BranchUpstreamOptionsTitle:       "Upstream options",
 		ViewBranchUpstreamOptions:        "View upstream options",

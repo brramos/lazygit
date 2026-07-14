@@ -5,20 +5,19 @@ import (
 
 	"github.com/jesseduffield/lazygit/pkg/commands/models"
 	"github.com/jesseduffield/lazygit/pkg/gui/style"
-	"github.com/jesseduffield/lazygit/pkg/i18n"
 	"github.com/jesseduffield/lazygit/pkg/utils"
 	"github.com/samber/lo"
 )
 
-// GetDeploymentsContent renders the environment deployment statuses shown in the
-// status panel's main view.
-func GetDeploymentsContent(deployments []*models.GithubDeployment, tr *i18n.TranslationSet) string {
+// GetDeploymentsContent renders the environment deployment status rows shown in
+// the status panel's main view.
+func GetDeploymentsContent(deployments []*models.GithubDeployment) string {
 	rows := lo.Map(deployments, func(d *models.GithubDeployment, _ int) []string {
 		return deploymentRow(d)
 	})
 
 	lines, _ := utils.RenderDisplayStrings(rows, nil)
-	return style.AttrBold.Sprint(tr.DeploymentsTitle) + "\n\n" + strings.Join(lines, "\n")
+	return strings.Join(lines, "\n")
 }
 
 func deploymentRow(d *models.GithubDeployment) []string {
