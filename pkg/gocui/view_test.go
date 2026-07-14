@@ -159,6 +159,37 @@ func TestAutoRenderingHyperlinks(t *testing.T) {
 	assert.Equal(t, "https://example.com", v.lines[0].cells[0].hyperlink)
 }
 
+func TestAutoRenderingHyperlinksDoesntOverrideExplicitOnes(t *testing.T) {
+	v := NewView("name", 0, 0, 100, 10, OutputNormal)
+	v.AutoRenderHyperLinks = true
+
+	// An explicit OSC 8 hyperlink whose text happens to contain a URL of its own.
+	// Every cell must keep pointing at the explicit link, including the ones
+	// spelling out the URL in the text.
+	v.writeString("\x1b]8;;https://example.com/a\x1b\\see https://example.com/b\x1b]8;;\x1b\\")
+
+	for i := range v.lines[0].cells {
+		assert.Equal(t, "https://example.com/a", v.lines[0].cells[i].hyperlink,
+			"cell %d (%q) lost its explicit hyperlink", i, v.lines[0].cells[i].chr)
+	}
+
+	v.Clear()
+	// The same, for a link whose text is coloured and holds a URL that has been
+	// truncated with an ellipsis: the ellipsis is not a line end character, so the
+	// URL the auto-renderer would otherwise detect here isn't even a valid one.
+	v.writeString("\x1b]8;;https://example.com/a\x1b\\\x1b[36m#42\x1b[0m Revert https://example.com/b/rele…\x1b]8;;\x1b\\")
+
+	for i := range v.lines[0].cells {
+		assert.Equal(t, "https://example.com/a", v.lines[0].cells[i].hyperlink,
+			"cell %d (%q) lost its explicit hyperlink", i, v.lines[0].cells[i].chr)
+	}
+
+	v.Clear()
+	// A URL outside of any explicit hyperlink is still auto-rendered.
+	v.writeString("see https://example.com/b")
+	assert.Equal(t, "https://example.com/b", v.lines[0].cells[4].hyperlink)
+}
+
 func TestContainsColoredText(t *testing.T) {
 	hexColor := func(text string, hexStr string) []cell {
 		cells := make([]cell, len(text))
