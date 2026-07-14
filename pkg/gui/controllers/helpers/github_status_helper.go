@@ -190,7 +190,9 @@ func (self *GithubStatusHelper) pullRequestsBody() string {
 	case len(self.result.pullRequests) == 0:
 		return self.c.Tr.NoOpenPullRequestsFound
 	default:
-		return presentation.GetOpenPullRequestsContent(self.result.pullRequests, self.c.Tr)
+		return presentation.GetOpenPullRequestsContent(
+			self.result.pullRequests, self.c.Tr, self.c.Views().Main.InnerWidth(),
+		)
 	}
 }
 

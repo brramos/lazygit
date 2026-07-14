@@ -33,7 +33,7 @@ func TestGetOpenPullRequestsContent(t *testing.T) {
 		},
 	}
 
-	lines := strings.Split(GetOpenPullRequestsContent(prs, i18n.EnglishTranslationSet()), "\n")
+	lines := strings.Split(GetOpenPullRequestsContent(prs, i18n.EnglishTranslationSet(), 120), "\n")
 
 	assert.Len(t, lines, len(prs))
 
@@ -72,8 +72,43 @@ func TestGetOpenPullRequestsContentWithoutAuthor(t *testing.T) {
 		},
 	}
 
-	content := utils.Decolorise(GetOpenPullRequestsContent(prs, i18n.EnglishTranslationSet()))
+	content := utils.Decolorise(GetOpenPullRequestsContent(prs, i18n.EnglishTranslationSet(), 120))
 
 	assert.NotContains(t, content, "@")
 	assert.Contains(t, content, "Orphaned")
+}
+
+func TestGetOpenPullRequestsContentFitsTheWidth(t *testing.T) {
+	// A pull request with a title and a branch name far longer than any panel, so
+	// that the columns are bounded by the width rather than by their content.
+	prs := []*models.GithubOpenPullRequest{
+		{
+			Number:      42,
+			Title:       strings.Repeat("a very long title ", 20),
+			Url:         "https://github.com/o/r/pull/42",
+			Author:      "brramos",
+			HeadRefName: strings.Repeat("very-long-branch-", 10),
+			UpdatedAt:   time.Now().Add(-2 * time.Hour),
+		},
+		{
+			Number:      7,
+			Title:       "Short one",
+			Url:         "https://github.com/o/r/pull/7",
+			Author:      "someone",
+			HeadRefName: "short",
+			IsDraft:     true,
+			UpdatedAt:   time.Now().Add(-3 * time.Hour),
+		},
+	}
+
+	for _, width := range []int{50, 60, 70, 80, 100, 140, 200} {
+		content := GetOpenPullRequestsContent(prs, i18n.EnglishTranslationSet(), width)
+
+		for _, line := range strings.Split(content, "\n") {
+			// Every column is padded to its widest cell, so it's not enough for the long
+			// row to fit: the short one is padded out to the same width and must fit too.
+			assert.LessOrEqual(t, utils.StringWidth(utils.Decolorise(line)), width,
+				"at width %d, a row overflows the panel: %q", width, utils.Decolorise(line))
+		}
+	}
 }
