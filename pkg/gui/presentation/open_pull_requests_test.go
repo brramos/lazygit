@@ -46,8 +46,6 @@ func TestGetOpenPullRequestsContent(t *testing.T) {
 		assert.True(t, strings.HasSuffix(line, "\x1b]8;;\x1b\\"),
 			"row %d is not closed by a hyperlink terminator: %q", i, line)
 
-		// The URL must not show up in the visible text: the main view auto-renders
-		// bare URLs as hyperlinks, which would override the link we just set.
 		assert.NotContains(t, utils.Decolorise(line), prs[i].Url)
 	}
 

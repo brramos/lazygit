@@ -16,10 +16,6 @@ import (
 // browser when the cell is clicked, so the whole row is clickable. The row is
 // hyperlinked after the columns are padded rather than cell by cell, so that the
 // padding between columns is clickable too.
-//
-// The pull request's URL must not appear in the row's visible text: the main view
-// has AutoRenderHyperLinks set, which would then link that run of text to itself
-// and override the link to the pull request.
 func GetOpenPullRequestsContent(prs []*models.GithubOpenPullRequest, tr *i18n.TranslationSet) string {
 	rows := lo.Map(prs, func(pr *models.GithubOpenPullRequest, _ int) []string {
 		return pullRequestRow(pr, tr)
