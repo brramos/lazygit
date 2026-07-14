@@ -473,6 +473,9 @@ type cell struct {
 	width            int    // number of terminal cells occupied by chr (always 1 or 2)
 	bgColor, fgColor Attribute
 	hyperlink        string
+	// whether hyperlink came from an OSC 8 escape sequence rather than from
+	// AutoRenderHyperLinks spotting a URL in the text
+	explicitHyperlink bool
 }
 
 type cells []cell
@@ -941,6 +944,14 @@ func (v *View) autoRenderHyperlinksInCurrentLine() {
 			link.WriteString(line[linkEnd].chr)
 		}
 		for i := linkStart; i < linkEnd; i++ {
+			// An explicit OSC 8 hyperlink wins: its text was deliberately pointed
+			// somewhere, whereas a URL we spot inside that text is only a guess at
+			// where it should lead. Links we rendered ourselves are still overwritten,
+			// so that a URL split across several writes to the same line ends up
+			// linking to the whole of itself rather than to the first chunk.
+			if v.lines[v.wy].cells[i].explicitHyperlink {
+				continue
+			}
 			v.lines[v.wy].cells[i].hyperlink = link.String()
 		}
 		start = linkEnd
@@ -996,11 +1007,12 @@ func (v *View) parseInput(ch []byte, width int, x int, _ int) (bool, []cell) {
 			repeatCount = tabWidth - (x % tabWidth)
 		}
 		c := cell{
-			fgColor:   v.ei.curFgColor,
-			bgColor:   v.ei.curBgColor,
-			hyperlink: v.ei.hyperlink.String(),
-			chr:       string(ch),
-			width:     width,
+			fgColor:           v.ei.curFgColor,
+			bgColor:           v.ei.curBgColor,
+			hyperlink:         v.ei.hyperlink.String(),
+			explicitHyperlink: v.ei.hyperlink.Len() > 0,
+			chr:               string(ch),
+			width:             width,
 		}
 		for range repeatCount {
 			cells = append(cells, c)

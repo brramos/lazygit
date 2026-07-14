@@ -97,6 +97,64 @@ type graphQLRequest struct {
 	Variables map[string]string `json:"variables"`
 }
 
+type graphQLError struct {
+	Message string `json:"message"`
+}
+
+// graphQLErrors is embedded in a response type to give it an Err method. GitHub's
+// GraphQL API reports query-level failures (e.g. an insufficient token scope or a
+// hidden repo) as HTTP 200 with a populated "errors" array rather than a non-200
+// status, so a response has to be checked for them explicitly.
+type graphQLErrors struct {
+	Errors []graphQLError `json:"errors"`
+}
+
+func (self graphQLErrors) Err() error {
+	if len(self.Errors) == 0 {
+		return nil
+	}
+
+	messages := lo.Map(self.Errors, func(e graphQLError, _ int) string { return e.Message })
+	return fmt.Errorf("GraphQL query failed: %s", strings.Join(messages, "; "))
+}
+
+// runGraphQLQuery posts a GraphQL query to a GitHub GraphQL endpoint and decodes
+// the response body into result, which is expected to embed graphQLErrors so that
+// the caller can check for query-level failures.
+func runGraphQLQuery(endpoint string, token string, query string, variables map[string]string, result any) error {
+	bodyBytes, err := json.Marshal(graphQLRequest{Query: query, Variables: variables})
+	if err != nil {
+		return err
+	}
+
+	req, err := http.NewRequest("POST", endpoint, bytes.NewBuffer(bodyBytes))
+	if err != nil {
+		return err
+	}
+
+	req.Header.Set("Authorization", "token "+token)
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := (&http.Client{}).Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		bodyStr := new(bytes.Buffer)
+		_, _ = bodyStr.ReadFrom(resp.Body)
+		return fmt.Errorf("GraphQL query failed with status: %s. Body: %s", resp.Status, bodyStr.String())
+	}
+
+	respBytes, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return err
+	}
+
+	return json.Unmarshal(respBytes, result)
+}
+
 func fetchPullRequestsQuery(branches []string, owner string, repo string) (string, map[string]string) {
 	variables := make(map[string]string, len(branches)+2)
 	variables["owner"] = owner
@@ -199,39 +257,8 @@ func (self *GitHubCommands) FetchRecentPRs(branches []string, serviceInfo *hosti
 func (self *GitHubCommands) fetchRecentPRsAux(endpoint string, repoOwner string, repoName string, branches []string, token string) ([]*models.GithubPullRequest, error) {
 	queryString, variables := fetchPullRequestsQuery(branches, repoOwner, repoName)
 
-	bodyBytes, err := json.Marshal(graphQLRequest{Query: queryString, Variables: variables})
-	if err != nil {
-		return nil, err
-	}
-	req, err := http.NewRequest("POST", endpoint, bytes.NewBuffer(bodyBytes))
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Set("Authorization", "token "+token)
-	req.Header.Set("Content-Type", "application/json")
-
-	client := &http.Client{}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		bodyStr := new(bytes.Buffer)
-		_, _ = bodyStr.ReadFrom(resp.Body)
-		return nil, fmt.Errorf("GraphQL query failed with status: %s. Body: %s", resp.Status, bodyStr.String())
-	}
-
-	respBytes, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-
 	var result Response
-	err = json.Unmarshal(respBytes, &result)
-	if err != nil {
+	if err := runGraphQLQuery(endpoint, token, queryString, variables, &result); err != nil {
 		return nil, err
 	}
 
@@ -257,6 +284,7 @@ func (self *GitHubCommands) fetchRecentPRsAux(endpoint string, repoOwner string,
 }
 
 type deploymentsResponse struct {
+	graphQLErrors
 	Data struct {
 		Repository struct {
 			Deployments struct {
@@ -264,12 +292,6 @@ type deploymentsResponse struct {
 			} `json:"deployments"`
 		} `json:"repository"`
 	} `json:"data"`
-	// GitHub's GraphQL API reports query-level failures (e.g. an insufficient
-	// token scope or a hidden repo) as HTTP 200 with a populated "errors" array
-	// rather than a non-200 status, so we have to check this explicitly.
-	Errors []struct {
-		Message string `json:"message"`
-	} `json:"errors"`
 }
 
 type deploymentNode struct {
@@ -316,49 +338,15 @@ const deploymentsQuery = `query($owner: String!, $repo: String!) {
 // instance (github.com or a GitHub Enterprise Server) and the owner/repo to
 // query against.
 func (self *GitHubCommands) FetchDeployments(serviceInfo *hosting_service.ServiceInfo, token string) ([]*models.GithubDeployment, error) {
-	endpoint := graphQLEndpoint(serviceInfo.WebDomain)
-
 	variables := map[string]string{"owner": serviceInfo.Owner, "repo": serviceInfo.Repository}
-	bodyBytes, err := json.Marshal(graphQLRequest{Query: deploymentsQuery, Variables: variables})
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest("POST", endpoint, bytes.NewBuffer(bodyBytes))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "token "+token)
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := (&http.Client{}).Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		bodyStr := new(bytes.Buffer)
-		_, _ = bodyStr.ReadFrom(resp.Body)
-		return nil, fmt.Errorf("GraphQL query failed with status: %s. Body: %s", resp.Status, bodyStr.String())
-	}
-
-	respBytes, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
-	}
 
 	var result deploymentsResponse
-	if err := json.Unmarshal(respBytes, &result); err != nil {
+	if err := runGraphQLQuery(graphQLEndpoint(serviceInfo.WebDomain), token, deploymentsQuery, variables, &result); err != nil {
 		return nil, err
 	}
 
-	if len(result.Errors) > 0 {
-		messages := make([]string, len(result.Errors))
-		for i, e := range result.Errors {
-			messages[i] = e.Message
-		}
-		return nil, fmt.Errorf("GraphQL query failed: %s", strings.Join(messages, "; "))
+	if err := result.Err(); err != nil {
+		return nil, err
 	}
 
 	return latestDeploymentPerEnvironment(result.Data.Repository.Deployments.Nodes), nil
@@ -410,6 +398,94 @@ func latestDeploymentPerEnvironment(nodes []deploymentNode) []*models.GithubDepl
 	})
 
 	return deployments
+}
+
+type openPullRequestsResponse struct {
+	graphQLErrors
+	Data struct {
+		Repository struct {
+			PullRequests struct {
+				Nodes []openPullRequestNode `json:"nodes"`
+			} `json:"pullRequests"`
+		} `json:"repository"`
+	} `json:"data"`
+}
+
+type openPullRequestNode struct {
+	Number      int    `json:"number"`
+	Title       string `json:"title"`
+	Url         string `json:"url"`
+	HeadRefName string `json:"headRefName"`
+	IsDraft     bool   `json:"isDraft"`
+	UpdatedAt   string `json:"updatedAt"`
+	Author      *struct {
+		Login string `json:"login"`
+	} `json:"author"`
+}
+
+// openPullRequestsLimit caps how many open pull requests we ask for. They're
+// ordered by most recently updated, so any that fall outside the window are the
+// ones least likely to be worth showing.
+const openPullRequestsLimit = 20
+
+var openPullRequestsQuery = fmt.Sprintf(`query($owner: String!, $repo: String!) {
+  repository(owner: $owner, name: $repo) {
+    pullRequests(first: %d, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      nodes {
+        number
+        title
+        url
+        headRefName
+        isDraft
+        updatedAt
+        author { login }
+      }
+    }
+  }
+}`, openPullRequestsLimit)
+
+// FetchOpenPullRequests fetches the repository's open pull requests, most
+// recently updated first, using GitHub's GraphQL API. serviceInfo identifies the
+// GitHub instance (github.com or a GitHub Enterprise Server) and the owner/repo
+// to query against.
+func (self *GitHubCommands) FetchOpenPullRequests(serviceInfo *hosting_service.ServiceInfo, token string) ([]*models.GithubOpenPullRequest, error) {
+	variables := map[string]string{"owner": serviceInfo.Owner, "repo": serviceInfo.Repository}
+
+	var result openPullRequestsResponse
+	if err := runGraphQLQuery(graphQLEndpoint(serviceInfo.WebDomain), token, openPullRequestsQuery, variables, &result); err != nil {
+		return nil, err
+	}
+
+	if err := result.Err(); err != nil {
+		return nil, err
+	}
+
+	return openPullRequestsFromNodes(result.Data.Repository.PullRequests.Nodes), nil
+}
+
+// openPullRequestsFromNodes converts the GraphQL nodes into models, preserving
+// the order GitHub returned them in.
+func openPullRequestsFromNodes(nodes []openPullRequestNode) []*models.GithubOpenPullRequest {
+	return lo.Map(nodes, func(node openPullRequestNode, _ int) *models.GithubOpenPullRequest {
+		// The author is null for a pull request whose account has since been
+		// deleted; GitHub itself attributes those to a "ghost" user.
+		author := ""
+		if node.Author != nil {
+			author = node.Author.Login
+		}
+
+		updatedAt, _ := time.Parse(time.RFC3339, node.UpdatedAt)
+
+		return &models.GithubOpenPullRequest{
+			Number:      node.Number,
+			Title:       node.Title,
+			Url:         node.Url,
+			Author:      author,
+			HeadRefName: node.HeadRefName,
+			IsDraft:     node.IsDraft,
+			UpdatedAt:   updatedAt,
+		}
+	})
 }
 
 // returns a map from branch name to pull request

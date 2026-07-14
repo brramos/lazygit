@@ -51,7 +51,7 @@ type RefresherConfig struct {
 	// Interval in seconds at which lazygit polls for external ref changes (commits, branch updates, checkouts made outside lazygit).
 	// Detection can be disabled via option 'git.autoDetectExternalChanges'.
 	ExternalChangeCheckInterval int `yaml:"externalChangeCheckInterval" jsonschema:"exclusiveMinimum=0"`
-	// Interval in seconds at which the GitHub deployment statuses shown in the status panel are re-fetched while the panel is visible. Set to 0 to disable automatic refreshing.
+	// Interval in seconds at which the GitHub deployment statuses and open pull requests shown in the status panel are re-fetched while the panel is visible. Set to 0 to disable automatic refreshing.
 	DeploymentsRefreshInterval int `yaml:"deploymentsRefreshInterval" jsonschema:"minimum=0"`
 }
 

@@ -74,7 +74,7 @@ func (gui *Gui) resetHelpersAndControllers() {
 	)
 	bisectHelper := helpers.NewBisectHelper(helperCommon)
 	hostHelper := helpers.NewHostHelper(helperCommon)
-	deploymentsHelper := helpers.NewDeploymentsHelper(helperCommon, hostHelper)
+	githubStatusHelper := helpers.NewGithubStatusHelper(helperCommon, hostHelper)
 	windowHelper := helpers.NewWindowHelper(helperCommon, viewHelper)
 	modeHelper := helpers.NewModeHelper(
 		helperCommon,
@@ -93,7 +93,7 @@ func (gui *Gui) resetHelpersAndControllers() {
 	gui.helpers = &helpers.Helpers{
 		Refs:            refsHelper,
 		Host:            hostHelper,
-		Deployments:     deploymentsHelper,
+		GithubStatus:    githubStatusHelper,
 		PatchBuilding:   patchBuildingHelper,
 		Staging:         stagingHelper,
 		Bisect:          bisectHelper,

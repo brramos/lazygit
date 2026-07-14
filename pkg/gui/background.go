@@ -76,7 +76,7 @@ func (self *BackgroundRoutineMgr) startBackgroundRoutines() {
 	// A zero interval means the user has disabled deployments refreshing; unlike
 	// the routines above there's no separate on/off toggle, so we just skip it.
 	if userConfig.Refresher.DeploymentsRefreshInterval > 0 {
-		go utils.Safe(self.startBackgroundDeploymentsRefresh)
+		go utils.Safe(self.startBackgroundGithubStatusRefresh)
 	}
 
 	if self.gui.Config.GetDebug() {
@@ -164,7 +164,7 @@ func (self *BackgroundRoutineMgr) startBackgroundExternalChangeDetection() {
 	)
 }
 
-func (self *BackgroundRoutineMgr) startBackgroundDeploymentsRefresh() {
+func (self *BackgroundRoutineMgr) startBackgroundGithubStatusRefresh() {
 	self.gui.waitForIntro.Wait()
 
 	userConfig := self.gui.UserConfig()
@@ -176,7 +176,7 @@ func (self *BackgroundRoutineMgr) startBackgroundDeploymentsRefresh() {
 			// unless the status panel is currently showing deployments, so this
 			// only hits GitHub while the panel is visible.
 			self.gui.onUIThread(func() error {
-				self.gui.helpers.Deployments.Refresh()
+				self.gui.helpers.GithubStatus.Refresh()
 				return nil
 			})
 			return nil
