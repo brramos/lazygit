@@ -49,6 +49,10 @@ func (self *GithubStatusHelper) Show() {
 // arrives without clearing the panel in the meantime. It's a no-op unless the
 // status panel is currently showing that content, so the background routine that
 // calls it never hits GitHub while the panel isn't visible.
+//
+// The cache stays marked as fetched for the duration: a render landing while the
+// re-fetch is in flight then keeps showing the content we already have, rather
+// than throwing the user back to the "fetching" placeholder every interval.
 func (self *GithubStatusHelper) Refresh() {
 	self.InvalidateIfRepoChanged()
 
@@ -56,7 +60,6 @@ func (self *GithubStatusHelper) Refresh() {
 		return
 	}
 
-	self.fetched = false
 	self.fetch()
 }
 
@@ -177,7 +180,22 @@ func (self *GithubStatusHelper) render(str string) {
 		Pair: self.c.MainViewPairs().Normal,
 		Main: &types.ViewUpdateOpts{
 			Title: self.c.Tr.StatusTitle,
-			Task:  types.NewRenderStringTask(str),
+			Task:  self.renderTask(str),
 		},
 	})
+}
+
+// renderTask keeps the user's scroll position when we're replacing content we
+// already have on screen, which is what happens on every refresh and whenever the
+// background routine swaps in a newer fetch underneath them; resetting the origin
+// there would drag them back to the top mid-scroll. Content arriving in a main view
+// that was showing something else — the all-branches log, or another repo's, which
+// is what an unfetched cache means here — starts at the top instead, since the
+// origin it would otherwise inherit belongs to content that's now gone.
+func (self *GithubStatusHelper) renderTask(str string) types.UpdateTask {
+	if self.fetched && self.c.Views().Main.Title == self.c.Tr.StatusTitle {
+		return types.NewRenderStringWithoutScrollTask(str)
+	}
+
+	return types.NewRenderStringTask(str)
 }
