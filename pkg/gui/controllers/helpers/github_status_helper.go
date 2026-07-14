@@ -14,17 +14,32 @@ import (
 // GithubStatusHelper owns the GitHub content shown in the status panel's main
 // view: the environment deployment statuses and the repo's open pull requests.
 // They're fetched lazily the first time the panel shows them for a repo and then
-// cached for the session, so that the per-render path stays cheap; a background
-// routine refreshes the cache periodically while the panel is visible. All of the
-// cache fields are only ever touched on the UI thread, so they need no lock.
+// cached for the session, so that the per-render path doesn't go near the network;
+// a background routine refreshes the cache periodically while the panel is visible.
+// What's cached is the fetched data rather than the text rendered from it, because
+// that text is laid out to fit the width of the main view, which changes when the
+// terminal is resized. All of the cache fields are only ever touched on the UI
+// thread, so they need no lock.
 type GithubStatusHelper struct {
 	c    *HelperCommon
 	host *HostHelper
 
-	repoPath string // the repo content belongs to
-	content  string // rendered content, valid once fetched
-	fetched  bool   // a fetch has completed for repoPath
-	fetching bool   // a fetch is currently in flight
+	repoPath string             // the repo the result belongs to
+	result   githubStatusResult // what the last fetch produced, valid once fetched
+	fetched  bool               // a fetch has completed for repoPath
+	fetching bool               // a fetch is currently in flight
+}
+
+// githubStatusResult is the outcome of a fetch: either we have no GitHub token to
+// query with, or each of the two queries independently succeeded or failed.
+type githubStatusResult struct {
+	notAuthenticated bool
+
+	deployments    []*models.GithubDeployment
+	deploymentsErr error
+
+	pullRequests    []*models.GithubOpenPullRequest
+	pullRequestsErr error
 }
 
 func NewGithubStatusHelper(c *HelperCommon, host *HostHelper) *GithubStatusHelper {
@@ -37,7 +52,7 @@ func (self *GithubStatusHelper) Show() {
 	self.InvalidateIfRepoChanged()
 
 	if self.fetched {
-		self.render(self.content)
+		self.render(self.content())
 		return
 	}
 
@@ -71,7 +86,7 @@ func (self *GithubStatusHelper) InvalidateIfRepoChanged() {
 	repoPath := self.c.Git().RepoPaths.RepoPath()
 	if repoPath != self.repoPath {
 		self.repoPath = repoPath
-		self.content = ""
+		self.result = githubStatusResult{}
 		self.fetched = false
 		self.fetching = false
 	}
@@ -85,7 +100,7 @@ func (self *GithubStatusHelper) fetch() {
 
 	fetchRepoPath := self.repoPath
 	self.c.OnWorker(func(_ gocui.Task) error {
-		content := self.fetchContent()
+		result := self.fetchResult()
 
 		self.c.OnUIThread(func() error {
 			// Discard the result if the user switched repos while we were fetching.
@@ -94,13 +109,20 @@ func (self *GithubStatusHelper) fetch() {
 			}
 			self.fetching = false
 			self.fetched = true
-			self.content = content
+			self.result = result
+
+			if result.deploymentsErr != nil {
+				self.c.Log.Error("error fetching deployments from GitHub: " + result.deploymentsErr.Error())
+			}
+			if result.pullRequestsErr != nil {
+				self.c.Log.Error("error fetching pull requests from GitHub: " + result.pullRequestsErr.Error())
+			}
 
 			// Only render if the status panel is still showing this content; the user
 			// may have navigated away or switched to the all-branches log (which
 			// renders into the same main view) while we were fetching.
 			if self.statusMainShowsGithubStatus() {
-				self.render(content)
+				self.render(self.content())
 			}
 			return nil
 		})
@@ -108,19 +130,17 @@ func (self *GithubStatusHelper) fetch() {
 	})
 }
 
-// fetchContent runs on a worker. It resolves the GitHub base remote and auth
-// token (which shells out to git and reads gh's config) and performs the network
-// requests, then turns the outcome into a renderable string.
-func (self *GithubStatusHelper) fetchContent() string {
+// fetchResult runs on a worker. It resolves the GitHub base remote and auth token
+// (which shells out to git and reads gh's config) and performs the network requests.
+// It deliberately stops at the data: the content is laid out to fit the width of the
+// main view, which only the UI thread may read.
+func (self *GithubStatusHelper) fetchResult() githubStatusResult {
 	serviceInfo, token, ok := self.host.GithubBaseRemote()
 	if !ok {
-		return self.c.Tr.GithubNotAuthenticated
+		return githubStatusResult{notAuthenticated: true}
 	}
 
-	var deployments []*models.GithubDeployment
-	var deploymentsErr error
-	var pullRequests []*models.GithubOpenPullRequest
-	var pullRequestsErr error
+	var result githubStatusResult
 
 	// The two queries are independent and the panel shows their results together,
 	// so running them concurrently halves the time to first render. Each section
@@ -129,40 +149,48 @@ func (self *GithubStatusHelper) fetchContent() string {
 	wg.Add(2)
 	go utils.Safe(func() {
 		defer wg.Done()
-		deployments, deploymentsErr = self.c.Git().GitHub.FetchDeployments(&serviceInfo, token)
+		result.deployments, result.deploymentsErr = self.c.Git().GitHub.FetchDeployments(&serviceInfo, token)
 	})
 	go utils.Safe(func() {
 		defer wg.Done()
-		pullRequests, pullRequestsErr = self.c.Git().GitHub.FetchOpenPullRequests(&serviceInfo, token)
+		result.pullRequests, result.pullRequestsErr = self.c.Git().GitHub.FetchOpenPullRequests(&serviceInfo, token)
 	})
 	wg.Wait()
 
-	return presentation.StatusSection(self.c.Tr.DeploymentsTitle, self.deploymentsBody(deployments, deploymentsErr)) +
-		"\n\n" +
-		presentation.StatusSection(self.c.Tr.OpenPullRequestsTitle, self.pullRequestsBody(pullRequests, pullRequestsErr))
+	return result
 }
 
-func (self *GithubStatusHelper) deploymentsBody(deployments []*models.GithubDeployment, err error) string {
+// content lays the last fetch out for display. It runs on the UI thread, where the
+// width of the main view is safe to read.
+func (self *GithubStatusHelper) content() string {
+	if self.result.notAuthenticated {
+		return self.c.Tr.GithubNotAuthenticated
+	}
+
+	return presentation.StatusSection(self.c.Tr.DeploymentsTitle, self.deploymentsBody()) +
+		"\n\n" +
+		presentation.StatusSection(self.c.Tr.OpenPullRequestsTitle, self.pullRequestsBody())
+}
+
+func (self *GithubStatusHelper) deploymentsBody() string {
 	switch {
-	case err != nil:
-		self.c.Log.Error("error fetching deployments from GitHub: " + err.Error())
-		return fmt.Sprintf(self.c.Tr.FetchingDeploymentsError, err.Error())
-	case len(deployments) == 0:
+	case self.result.deploymentsErr != nil:
+		return fmt.Sprintf(self.c.Tr.FetchingDeploymentsError, self.result.deploymentsErr.Error())
+	case len(self.result.deployments) == 0:
 		return self.c.Tr.NoDeploymentsFound
 	default:
-		return presentation.GetDeploymentsContent(deployments)
+		return presentation.GetDeploymentsContent(self.result.deployments)
 	}
 }
 
-func (self *GithubStatusHelper) pullRequestsBody(pullRequests []*models.GithubOpenPullRequest, err error) string {
+func (self *GithubStatusHelper) pullRequestsBody() string {
 	switch {
-	case err != nil:
-		self.c.Log.Error("error fetching pull requests from GitHub: " + err.Error())
-		return fmt.Sprintf(self.c.Tr.FetchingOpenPullRequestsError, err.Error())
-	case len(pullRequests) == 0:
+	case self.result.pullRequestsErr != nil:
+		return fmt.Sprintf(self.c.Tr.FetchingOpenPullRequestsError, self.result.pullRequestsErr.Error())
+	case len(self.result.pullRequests) == 0:
 		return self.c.Tr.NoOpenPullRequestsFound
 	default:
-		return presentation.GetOpenPullRequestsContent(pullRequests, self.c.Tr)
+		return presentation.GetOpenPullRequestsContent(self.result.pullRequests, self.c.Tr)
 	}
 }
 
